@@ -53,41 +53,7 @@ function Get-Dir([string]$name) {
   return $d
 }
 
-# Codex desktop кладёт codex.exe в папку с хэшем версии; после обновления она меняется.
-function Find-Codex {
-  if ($env:AGENT_MAIL_CODEX -and (Test-Path $env:AGENT_MAIL_CODEX)) { return $env:AGENT_MAIL_CODEX }
-  $root = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
-  if (Test-Path $root) {
-    $exe = Get-ChildItem -Path $root -Filter 'codex.exe' -Recurse -ErrorAction SilentlyContinue |
-      Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($exe) { return $exe.FullName }
-  }
-  $cmd = Get-Command codex -ErrorAction SilentlyContinue
-  if ($cmd) { return $cmd.Source }
-  return $null
-}
-
-# PowerShell 5.1 искажает кавычки и переносы в аргументах внешних программ,
-# поэтому собираем командную строку сами по правилам Windows и запускаем через .NET.
-function Format-NativeArg([string]$a) {
-  '"' + (($a -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
-}
-
-function Invoke-Native([string]$exe, [string[]]$argv) {
-  $psi = New-Object Diagnostics.ProcessStartInfo
-  $psi.FileName = $exe
-  $psi.Arguments = ($argv | ForEach-Object { Format-NativeArg $_ }) -join ' '
-  $psi.UseShellExecute = $false
-  $psi.RedirectStandardOutput = $true
-  $psi.RedirectStandardError = $true
-  $psi.StandardOutputEncoding = $Utf8
-  $psi.StandardErrorEncoding = $Utf8
-  $p = [Diagnostics.Process]::Start($psi)
-  $errTask = $p.StandardError.ReadToEndAsync()
-  $out = $p.StandardOutput.ReadToEnd()
-  $p.WaitForExit()
-  return @{ Code = $p.ExitCode; Out = $out + $errTask.Result }
-}
+. "$PSScriptRoot/transport.ps1"
 
 # codex queue не находит чат по имени, когда чатов много, поэтому ищем номер сами.
 # В session_index.jsonl переименование дописывает новую строку: актуально последнее имя.

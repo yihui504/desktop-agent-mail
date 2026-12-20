@@ -16,6 +16,7 @@ foreach ($d in 'bin', 'inbox\claude', 'inbox\codex', 'archive') {
   New-Item -ItemType Directory -Force -Path (Join-Path $MailHome $d) | Out-Null
 }
 Copy-Item (Join-Path $src 'bin\mail.ps1') (Join-Path $MailHome 'bin\mail.ps1') -Force
+Copy-Item (Join-Path $src 'bin\transport.ps1') (Join-Path $MailHome 'bin\transport.ps1') -Force
 
 $cfgPath = Join-Path $MailHome 'config.json'
 if (-not (Test-Path $cfgPath)) {
