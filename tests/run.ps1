@@ -48,6 +48,7 @@ try {
   $env:AGENT_MAIL_HOME = Join-Path $temp 'legacy'
   $pair = Join-Path $temp 'pair.ps1'
   Copy-Item -LiteralPath (Join-Path $repo 'bin/pair.ps1') -Destination $pair
+  Copy-Item -LiteralPath (Join-Path $repo 'bin/watch.ps1') -Destination $temp
   # The test copy cannot invoke the real native launcher.
   $mock = @'
 function Find-Codex([switch]$NativeOnly) { if ($NativeOnly) { 'only-a-test.exe' } }

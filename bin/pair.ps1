@@ -1,11 +1,11 @@
 ﻿<#
-  Opt-in, local exchange between a single Codex thread and Claude Code session.
+  Opt-in, local exchanges between a single Codex thread and Claude Code session.
   Run in the shared project directory. No install, hooks or resident watcher.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Position=0, Mandatory)]
-  [ValidateSet('bind','ask','listen','reply','read','cancel','status','unbind')]
+  [ValidateSet('bind','ask','listen','reply','read','cancel','status','unbind','watch','stop')]
   [string]$Command,
   [Parameter(Mandatory)]
   [ValidatePattern('\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}\z')]
@@ -14,6 +14,10 @@ param(
   [string]$Body,
   [string]$BodyFile,
   [switch]$Queue,
+  [ValidateRange(1,14400)][int]$WatchSeconds = 900,
+  [ValidateRange(1,10)][int]$MaxRequests = 2,
+  [ValidatePattern('\A[0-9a-f]{32}\z')][string]$Resume,
+  [switch]$Once,
   [ValidateRange(0,1800)][int]$TimeoutSeconds = 0
 )
 
@@ -31,6 +35,8 @@ $root = if ($env:DESKTOP_MAIL_ROOT) { $env:DESKTOP_MAIL_ROOT } else {
 if ($root -notmatch '^[a-zA-Z]:[\\/]') { throw 'Use a local, absolute mailbox path.' }
 $dir = Join-Path $root ("box-" + $Box.ToLowerInvariant())
 $path = Join-Path $dir 'pair.json'
+
+. "$PSScriptRoot/watch.ps1"
 
 function Get-SessionGuid([string]$value) {
   $parsed = [guid]::Empty
@@ -89,6 +95,8 @@ function Get-State([switch]$AllowNewer) {
   }
   $allowed = switch ($Command) {
     'status' { (Test-Codex $state) -or (Test-Claude $state) }
+    'stop'   { (Test-Codex $state) -or (Test-Claude $state) }
+    'watch'  { Test-Claude $state }
     'listen' { Test-Claude $state }
     'reply'  { Test-Claude $state }
     default  { Test-Codex $state }
@@ -101,8 +109,9 @@ function Get-State([switch]$AllowNewer) {
 }
 
 function Show-State($state) {
-  [ordered]@{box=$state.box; id=$state.id; state=$state.phase; notification=$state.notice} |
-    ConvertTo-Json -Compress
+  $summary = [ordered]@{box=$state.box; id=$state.id; state=$state.phase; notification=$state.notice}
+  if ($Command -in 'status','stop') { $summary.watch = Get-WatchSummary $state }
+  $summary | ConvertTo-Json -Compress
 }
 
 function Send-Notice($state) {
@@ -118,6 +127,13 @@ function Send-Notice($state) {
   } catch { return 'unknown' }
 }
 
+if ($Command -ne 'watch' -and ($Once -or $Resume -or $PSBoundParameters.ContainsKey('MaxRequests') -or $PSBoundParameters.ContainsKey('WatchSeconds'))) {
+  throw 'Watcher options require watch.'
+}
+if ($Resume -and ($PSBoundParameters.ContainsKey('MaxRequests') -or $PSBoundParameters.ContainsKey('WatchSeconds'))) {
+  throw 'Resuming cannot reset the time or message budget.'
+}
+if ($Command -eq 'watch' -and $PSBoundParameters.ContainsKey('TimeoutSeconds')) { throw 'Use -WatchSeconds with watch.' }
 if ($Queue -and $Command -ne 'ask') { throw 'Only the requester may opt into a queue notice.' }
 if ($Command -in 'ask','reply') { $text = Get-BodyText }
 if ($Command -eq 'bind') {
@@ -131,6 +147,8 @@ if ($Command -eq 'bind') {
   $peer = Get-SessionGuid $match[0].sessionId
   [void][IO.Directory]::CreateDirectory($dir)
 } elseif (-not [IO.File]::Exists($path)) { throw 'Bind the box in Codex first.' }
+
+if ($Command -eq 'watch') { Start-MailWatch; return }
 
 $watch = [Diagnostics.Stopwatch]::StartNew()
 do {
@@ -153,7 +171,16 @@ do {
         return
       }
       'status' { Show-State $state; return }
+      'stop' {
+        if ($state.PSObject.Properties['watch']) {
+          $state.watch.stopped = $true
+          Write-State $state
+        }
+        Show-State $state
+        return
+      }
       'unbind' {
+        if ((Get-WatchState $state) -in 'listening','paused') { throw 'Stop the watch before unbinding.' }
         if ($state.phase -notin 'idle','read','cancelled' -or $state.notice -eq 'sending') {
           throw 'Finish the exchange before unbinding.'
         }

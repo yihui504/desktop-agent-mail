@@ -1,6 +1,6 @@
 # Desktop Agent Mail · Windows 配对版
 
-让项目里的 Codex 桌面会话发起一次询问，指定的 Claude Code 本地会话接收并回信。全程使用命令行和本地文件，不切换窗口，不模拟按键，不读聊天记录。当前为实验版。
+让项目里的 Codex 桌面会话逐次发起询问，指定的 Claude Code 本地会话接收并回信。全程使用命令行和本地文件，不切换窗口，不模拟按键，不读聊天记录。当前为实验版。
 
 沿用 [AyanbekDos/desktop-agent-mail](https://github.com/AyanbekDos/desktop-agent-mail) 的本地信箱与 Codex 队列思路，复用 Windows 进程调用和可执行文件查找。上游的普通邮箱仍可使用，见[原版英文说明](README.en.md)和[俄文说明](README.ru.md)。保留 [MIT 许可](LICENSE)。
 
@@ -36,6 +36,24 @@ $mail = '..\desktop-agent-mail\bin\pair.ps1'
 
 用实际编号替换整个占位符。核对回信里的测试词和新的两位数。收到回信才算通过。如果只有手动读信成功，不能据此判断空闲桌面会话可以自动唤醒。
 
+## 连续监听
+
+配对后，由接收端按 [Claude 连续收信说明](CLAUDE-WATCH.md) 在当前会话启动 `watch`。建议先用两封 PING 测试。默认 15 分钟、最多通知两次，空闲时只检查本地状态。只有绑定的 Claude 会话能启动监听。两端都可以查状态或停止。
+
+```powershell
+$mail = '..\desktop-agent-mail\bin\pair.ps1'
+& $mail status -Box sample
+# 需要提前结束监听时才运行下一行
+& $mail stop -Box sample
+```
+
+`watch` 不会代替 Claude 收信或回答。它在新请求到达时输出编号，等待 Claude 用 `listen -Id` 取信。每次仍由 Codex 读完上一封回执再发下一封。次数限制控制的是监听通知，单次手动收信仍可用。
+
+- `-MaxRequests` 支持 1 到 10 次，`-WatchSeconds` 支持 1 到 14400 秒，先到的上限生效。每个邮箱仅允许一个活跃监听。最后一次通知发出时会显示 `limit`，该封信仍可正常处理。
+- [Claude Code Monitor](https://code.claude.com/docs/en/tools-reference#monitor-tool) 可逐行投递事件，工具自身有时限。脚本最长运行 25 分钟后让出进程，Claude 按接收说明用 `watch -Resume` 接续。兼容模式用 `-Once` 在每条通知后交回控制。续订依赖接收端会话仍能处理工具事件。
+- `paused` 表示同一窗口尚有余额，但没有进程持有监听锁。中断前若已记下通知编号，恢复时不会重复通知，信件仍可通过 `status` 和 `listen -Id` 找回。需要彻底结束时使用 `stop`，无法续订已停止的窗口。
+- 用户明确同意开启新窗口后才重新运行不带 `-Resume` 的 `watch`。不注册登录任务、自动回复或自动发送下一封。
+
 ## 消息和通知
 
 | 操作 | 允许的会话 | 效果 |
@@ -64,6 +82,7 @@ $mail = '..\desktop-agent-mail\bin\pair.ps1'
 ```powershell
 pwsh -NoProfile -File tests/run.ps1
 pwsh -NoProfile -File tests/race.ps1
+pwsh -NoProfile -File tests/watch.ps1
 ```
 
-第一组覆盖错投、重复回复、中文正文、故障恢复和上游普通邮箱。第二组使用两个真实 PowerShell 子进程争取同一封信，预期只有一个拿到正文。应用对应用的自动唤醒需另外实测。
+第一组覆盖错投、重复回复、中文正文、故障恢复和上游普通邮箱。第二组使用两个真实 PowerShell 子进程争取同一封信，预期只有一个拿到正文。第三组验证逐行输出、并发互斥、续订、强制中断、超时和停止。应用对应用的自动唤醒需另外实测。
